@@ -45,6 +45,19 @@ namespace TikTokArchive.Entities
         public AiProvider? AiSummaryProvider { get; set; }
         public string? AiSummaryModel { get; set; }
 
+        // Duplicate detection. The hashing worker fills these in for every video whose
+        // HashedAt is null (new ingests, re-downloads, or an admin "re-scan").
+        // ContentHash: lowercase hex SHA-256 of the media file. Catches byte-identical copies.
+        public string? ContentHash { get; set; }
+        // PerceptualHash: hex of one 256-bit difference hash (dHash) per sampled frame. Survives
+        // re-encoding, so it catches reposts of the same video under a different platform id.
+        // Null when ffmpeg couldn't fingerprint the file (it then matches by ContentHash only).
+        public string? PerceptualHash { get; set; }
+        public double? DurationSeconds { get; set; }
+        // When hashing last ran (success or terminal failure); null means "queued for hashing".
+        public DateTime? HashedAt { get; set; }
+        public string? HashErrorMessage { get; set; }
+
         public virtual Creator Creator { get; set; }
         public virtual IEnumerable<VideoTag> Tags { get; set; }
     }

@@ -18,6 +18,7 @@ namespace TikTokArchive.Web.Services
         private readonly SearchIndexSignal _searchSignal;
         private readonly TranscriptionSignal _transcriptionSignal;
         private readonly AiEnrichmentSignal _aiEnrichmentSignal;
+        private readonly DuplicateHashSignal _duplicateHashSignal;
         private readonly BackgroundTaskMonitor _monitor;
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly MediaStorageOptions _mediaOptions;
@@ -29,6 +30,7 @@ namespace TikTokArchive.Web.Services
             SearchIndexSignal searchSignal,
             TranscriptionSignal transcriptionSignal,
             AiEnrichmentSignal aiEnrichmentSignal,
+            DuplicateHashSignal duplicateHashSignal,
             BackgroundTaskMonitor monitor,
             IHttpClientFactory httpClientFactory,
             IOptions<MediaStorageOptions> mediaOptions,
@@ -39,6 +41,7 @@ namespace TikTokArchive.Web.Services
             _searchSignal = searchSignal;
             _transcriptionSignal = transcriptionSignal;
             _aiEnrichmentSignal = aiEnrichmentSignal;
+            _duplicateHashSignal = duplicateHashSignal;
             _monitor = monitor;
             _httpClientFactory = httpClientFactory;
             _mediaOptions = mediaOptions.Value;
@@ -108,6 +111,15 @@ namespace TikTokArchive.Web.Services
                 if (job.Redownload)
                 {
                     await RedownloadMediaAsync(job, ytDlp, metadata, cancellationToken);
+
+                    // The file changed, so its duplicate fingerprints are stale: re-queue hashing.
+                    await dbContext.Videos
+                        .Where(v => v.Platform == job.Platform && v.TikTokVideoId == metadata.VideoId)
+                        .ExecuteUpdateAsync(s => s
+                            .SetProperty(v => v.HashedAt, (DateTime?)null)
+                            .SetProperty(v => v.HashErrorMessage, (string?)null), cancellationToken);
+                    _duplicateHashSignal.Notify();
+
                     job.MarkCompleted();
                     _logger.LogInformation("Video {VideoId} media re-downloaded", metadata.VideoId);
                     return;
@@ -134,6 +146,7 @@ namespace TikTokArchive.Web.Services
                 _transcriptionSignal.Notify();
                 // Wakes the AI worker; it no-ops until the transcript completes, then enriches.
                 _aiEnrichmentSignal.Notify();
+                _duplicateHashSignal.Notify();
 
                 job.MarkCompleted();
                 _logger.LogInformation("Video {VideoId} added successfully", metadata.VideoId);

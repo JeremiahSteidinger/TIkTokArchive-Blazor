@@ -17,7 +17,7 @@ namespace TikTokArchive.Entities.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "9.0.11")
+                .HasAnnotation("ProductVersion", "9.0.23")
                 .HasAnnotation("Relational:MaxIdentifierLength", 64);
 
             MySqlModelBuilderExtensions.AutoIncrementColumns(modelBuilder);
@@ -83,6 +83,35 @@ namespace TikTokArchive.Entities.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("Creators");
+                });
+
+            modelBuilder.Entity("TikTokArchive.Entities.DuplicateDismissal", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("DismissedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime(6)")
+                        .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+                    b.Property<int>("VideoIdA")
+                        .HasColumnType("int");
+
+                    b.Property<int>("VideoIdB")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("VideoIdB");
+
+                    b.HasIndex("VideoIdA", "VideoIdB")
+                        .IsUnique();
+
+                    b.ToTable("DuplicateDismissals");
                 });
 
             modelBuilder.Entity("TikTokArchive.Entities.LocalImportLog", b =>
@@ -226,6 +255,10 @@ namespace TikTokArchive.Entities.Migrations
                     b.Property<int>("AiSummaryStatus")
                         .HasColumnType("int");
 
+                    b.Property<string>("ContentHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime(6)");
 
@@ -235,6 +268,19 @@ namespace TikTokArchive.Entities.Migrations
                     b.Property<string>("Description")
                         .IsRequired()
                         .HasColumnType("longtext");
+
+                    b.Property<double?>("DurationSeconds")
+                        .HasColumnType("double");
+
+                    b.Property<string>("HashErrorMessage")
+                        .HasColumnType("longtext");
+
+                    b.Property<DateTime?>("HashedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("PerceptualHash")
+                        .HasMaxLength(1024)
+                        .HasColumnType("varchar(1024)");
 
                     b.Property<int>("Platform")
                         .HasColumnType("int");
@@ -271,7 +317,11 @@ namespace TikTokArchive.Entities.Migrations
 
                     b.HasIndex("AiSummaryProvider");
 
+                    b.HasIndex("ContentHash");
+
                     b.HasIndex("CreatorId");
+
+                    b.HasIndex("HashedAt");
 
                     b.HasIndex("AiSummaryStatus", "AiSummaryLastAttempt");
 
@@ -305,6 +355,21 @@ namespace TikTokArchive.Entities.Migrations
                         .IsUnique();
 
                     b.ToTable("VideoTags");
+                });
+
+            modelBuilder.Entity("TikTokArchive.Entities.DuplicateDismissal", b =>
+                {
+                    b.HasOne("TikTokArchive.Entities.Video", null)
+                        .WithMany()
+                        .HasForeignKey("VideoIdA")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("TikTokArchive.Entities.Video", null)
+                        .WithMany()
+                        .HasForeignKey("VideoIdB")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("TikTokArchive.Entities.Video", b =>

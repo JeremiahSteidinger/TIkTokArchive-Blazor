@@ -12,6 +12,7 @@ namespace TikTokArchive.Entities
         public DbSet<SearchIndexConfiguration> SearchIndexConfigurations { get; set; }
         public DbSet<LocalImportLog> LocalImportLogs { get; set; }
         public DbSet<AiProviderSettings> AiProviderSettings { get; set; }
+        public DbSet<DuplicateDismissal> DuplicateDismissals { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -73,6 +74,36 @@ namespace TikTokArchive.Entities
             // (WHERE AiSummaryProvider = ...).
             modelBuilder.Entity<Video>()
                 .HasIndex(v => v.AiSummaryProvider);
+
+            // Duplicate finder: exact-match grouping (GROUP BY / WHERE ContentHash = ...) and the
+            // hashing worker's claim query (WHERE HashedAt IS NULL).
+            modelBuilder.Entity<Video>()
+                .Property(v => v.ContentHash)
+                .HasMaxLength(64);
+            modelBuilder.Entity<Video>()
+                .HasIndex(v => v.ContentHash);
+            modelBuilder.Entity<Video>()
+                .HasIndex(v => v.HashedAt);
+            modelBuilder.Entity<Video>()
+                .Property(v => v.PerceptualHash)
+                .HasMaxLength(1024);
+
+            modelBuilder.Entity<DuplicateDismissal>()
+                .HasOne<Video>()
+                .WithMany()
+                .HasForeignKey(d => d.VideoIdA)
+                .OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<DuplicateDismissal>()
+                .HasOne<Video>()
+                .WithMany()
+                .HasForeignKey(d => d.VideoIdB)
+                .OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<DuplicateDismissal>()
+                .HasIndex(d => new { d.VideoIdA, d.VideoIdB })
+                .IsUnique();
+            modelBuilder.Entity<DuplicateDismissal>()
+                .Property(d => d.DismissedAt)
+                .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
             // SearchIndexOperation - created timestamp default
             modelBuilder.Entity<SearchIndexOperation>()
