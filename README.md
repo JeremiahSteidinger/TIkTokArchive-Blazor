@@ -50,6 +50,15 @@ Pending jobs are in-memory and do not survive a restart — acceptable for a sel
 
 The same pipeline backs the API: `POST /api/video?videoUrl=…` waits (up to 60 s) for the download and returns the real outcome — `200` archived, `422` failed with the reason, `202` still downloading — so simple callers like an iOS Shortcut get genuine success/failure feedback. Pass `wait=false` for fire-and-forget; either way the response includes a `jobId` that can be polled at `GET /api/video/ingest/{jobId}`.
 
+### Duplicate finder
+
+The **Duplicates** page groups videos that are the same footage, including reposts archived under a different video id. `DuplicateHashBackgroundService` fingerprints every video whose `HashedAt` is null (new downloads, re-downloads, and the whole back-catalog on first start), storing two hashes on the `Video` row:
+
+- **`ContentHash`**: SHA-256 of the file. It catches byte-identical copies, but a repost is almost always re-encoded by the platform, so its bytes differ.
+- **`PerceptualHash`**: what catches reposts. `VideoFingerprinter` uses ffmpeg to trim any black borders (`cropdetect`), sample 8 frames across the duration, and shrink each to 17×16 grayscale. It then stores a 256-bit difference hash per frame. Re-encodes, resolution changes, watermarks and letterboxing keep ~90–100% of bits; unrelated videos agree on ~50%.
+
+`DuplicateService` compares fingerprints in memory. Videos with the same SHA-256, or with durations within ~1 s / 3% and visual similarity ≥ `DuplicateDetection:MinVisualSimilarity` (default 0.88), are linked, and linked videos are grouped transitively. Each group lists the oldest post as the original and shows every other video's match to it. **Not duplicates** records the group's pairs in `DuplicateDismissals` so they stop grouping. Videos too uniform for a visual fingerprint (e.g. solid black) match by SHA-256 only. The page also offers **Re-scan all** and a retry for files that couldn't be read. Set `DuplicateDetection:Enabled=false` to turn off the worker.
+
 ### Configuration and operations
 
 - Media paths are bound from the `MediaStorage` configuration section (`MediaStorageOptions`), defaulting to `/media/videos` and `/media/thumbnails`.

@@ -188,6 +188,8 @@
             Count(aiCounts, AiSummaryStatus.Pending) + Count(aiCounts, AiSummaryStatus.Failed);
 
         queueDepths["search-index"] = await DbContext.SearchIndexOperations.CountAsync();
+        queueDepths[DuplicateHashBackgroundService.MonitorKey] =
+            await DbContext.Videos.CountAsync(v => v.HashedAt == null);
         queueDepths["ingest"] = IngestQueue.GetJobs().Count(j => !j.IsFinished);
         // local-import (drop folder) and search-sync (periodic) have no countable backlog.
     }
@@ -205,6 +207,7 @@
         "ai-enrichment" => "sparkles",
         "search-index" => "search",
         "search-sync" => "refresh",
+        DuplicateHashBackgroundService.MonitorKey => "duplicate",
         _ => "cog"
     };
 
