@@ -20,16 +20,83 @@ namespace TikTokArchive.Web.Services
         private static readonly TimeSpan MetadataTimeout = TimeSpan.FromMinutes(2);
         private static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(15);
 
+        // yt-dlp's own retries cover a single dropped connection or fragment mid-transfer;
+        // the attempt loop below covers runs that fail outright (e.g. a flaky extractor
+        // API response). Socket timeout keeps a stalled connection from eating the whole
+        // process timeout.
+        private static readonly string[] NetworkRetryArguments =
+        {
+            "--retries", "5",
+            "--fragment-retries", "5",
+            "--extractor-retries", "3",
+            "--retry-sleep", "exp=1:20",
+            "--socket-timeout", "30"
+        };
+
+        // stderr fragments meaning a retry can't help: the post is gone, private, gated
+        // behind a login, or the URL isn't something yt-dlp can handle. Kept specific so a
+        // transient "503: Service Unavailable" still counts as retryable.
+        private static readonly string[] PermanentErrorMarkers =
+        {
+            "private", "video unavailable", "video is unavailable", "post unavailable",
+            "removed", "deleted", "does not exist", "is not available", "isn't available",
+            "unsupported url", "login", "logged-in", "log in", "cookies", "rate-limit",
+            "http error 401", "http error 403", "http error 404", "http error 410",
+            "no video formats", "requested format is not available"
+        };
+
         private readonly ILogger<YtDlpService> _logger;
         private readonly string? _cookiesFile;
+        private readonly int _maxAttempts;
+        private readonly TimeSpan _retryDelay;
 
         public YtDlpService(IOptions<YtDlpOptions> options, ILogger<YtDlpService> logger)
         {
             _logger = logger;
             _cookiesFile = options.Value.CookiesFile;
+            _maxAttempts = Math.Max(1, options.Value.MaxAttempts);
+            _retryDelay = TimeSpan.FromSeconds(Math.Max(0, options.Value.RetryDelaySeconds));
         }
 
-        public async Task<TikTokVideo> FetchMetadataAsync(string videoUrl, CancellationToken cancellationToken = default)
+        public Task<TikTokVideo> FetchMetadataAsync(string videoUrl, CancellationToken cancellationToken = default) =>
+            WithRetriesAsync("metadata fetch", videoUrl, () => FetchMetadataOnceAsync(videoUrl, cancellationToken), cancellationToken);
+
+        public Task DownloadVideoAsync(string videoUrl, string outputTemplate, CancellationToken cancellationToken = default) =>
+            WithRetriesAsync("download", videoUrl, async () =>
+            {
+                await DownloadVideoOnceAsync(videoUrl, outputTemplate, cancellationToken);
+                return true;
+            }, cancellationToken);
+
+        /// <summary>
+        /// Runs a yt-dlp operation, retrying transient failures with exponential backoff.
+        /// Downloads resume from yt-dlp's .part file, so a retry doesn't start from zero.
+        /// </summary>
+        private async Task<T> WithRetriesAsync<T>(
+            string operation, string videoUrl, Func<Task<T>> action, CancellationToken cancellationToken)
+        {
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    return await action();
+                }
+                catch (YtDlpException ex) when (ex.IsTransient && attempt < _maxAttempts)
+                {
+                    var delay = _retryDelay * Math.Pow(3, attempt - 1);
+                    _logger.LogWarning(
+                        "yt-dlp {Operation} for {Url} failed (attempt {Attempt} of {MaxAttempts}); retrying in {Delay}s: {Error}",
+                        operation, videoUrl, attempt, _maxAttempts, delay.TotalSeconds, ex.Message);
+                    await Task.Delay(delay, cancellationToken);
+                }
+                catch (YtDlpException ex) when (ex.IsTransient && attempt > 1)
+                {
+                    throw new YtDlpException($"{ex.Message} (gave up after {attempt} attempts)", isTransient: true);
+                }
+            }
+        }
+
+        private async Task<TikTokVideo> FetchMetadataOnceAsync(string videoUrl, CancellationToken cancellationToken)
         {
             var arguments = BuildArguments(
                 new[] { "--dump-json", "--skip-download", "--no-warnings", "--no-playlist" }, videoUrl);
@@ -37,7 +104,7 @@ namespace TikTokArchive.Web.Services
 
             if (exitCode != 0)
             {
-                throw new InvalidOperationException($"yt-dlp metadata fetch failed: {Summarize(stderr)}");
+                throw Failure("yt-dlp metadata fetch failed", stderr);
             }
 
             var metadata = JsonConvert.DeserializeObject<TikTokVideo>(stdout);
@@ -49,7 +116,7 @@ namespace TikTokArchive.Web.Services
             return metadata;
         }
 
-        public async Task DownloadVideoAsync(string videoUrl, string outputTemplate, CancellationToken cancellationToken = default)
+        private async Task DownloadVideoOnceAsync(string videoUrl, string outputTemplate, CancellationToken cancellationToken)
         {
             // Prefer H.264 over TikTok's HEVC (bytevc1) formats. yt-dlp's default picks the
             // highest resolution, which is often an HEVC stream — and TikTok delivers those
@@ -63,13 +130,20 @@ namespace TikTokArchive.Web.Services
 
             if (exitCode != 0)
             {
-                throw new InvalidOperationException($"yt-dlp download failed: {Summarize(stderr)}");
+                throw Failure("yt-dlp download failed", stderr);
             }
         }
+
+        private static YtDlpException Failure(string prefix, string stderr) =>
+            new($"{prefix}: {Summarize(stderr)}", IsTransientFailure(stderr));
+
+        private static bool IsTransientFailure(string stderr) =>
+            !PermanentErrorMarkers.Any(marker => stderr.Contains(marker, StringComparison.OrdinalIgnoreCase));
 
         private List<string> BuildArguments(IEnumerable<string> baseArguments, string videoUrl)
         {
             var arguments = new List<string>(baseArguments);
+            arguments.AddRange(NetworkRetryArguments);
 
             if (!string.IsNullOrEmpty(_cookiesFile))
             {
@@ -149,6 +223,20 @@ namespace TikTokArchive.Web.Services
             }
 
             return summary;
+        }
+
+        /// <summary>
+        /// A yt-dlp run that exited non-zero. Still an <see cref="InvalidOperationException"/>
+        /// so callers that handled the old failures keep working.
+        /// </summary>
+        private sealed class YtDlpException : InvalidOperationException
+        {
+            public YtDlpException(string message, bool isTransient) : base(message)
+            {
+                IsTransient = isTransient;
+            }
+
+            public bool IsTransient { get; }
         }
     }
 }
