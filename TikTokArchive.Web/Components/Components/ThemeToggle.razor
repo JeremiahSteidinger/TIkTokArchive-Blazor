@@ -16,19 +16,35 @@
         if (firstRender)
         {
             // Sync the icon with the theme the head script already applied.
-            var theme = await JS.InvokeAsync<string>("getTheme");
-            var nowDark = theme == "dark";
-            if (nowDark != isDark)
+            try
             {
-                isDark = nowDark;
-                StateHasChanged();
+                var theme = await JS.InvokeAsync<string>("getTheme");
+                var nowDark = theme == "dark";
+                if (nowDark != isDark)
+                {
+                    isDark = nowDark;
+                    StateHasChanged();
+                }
+            }
+            catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException)
+            {
+                // Tab closed or script unavailable: keep the default icon.
             }
         }
     }
 
     private async Task Toggle()
     {
-        isDark = !isDark;
-        await JS.InvokeAsync<string>("setTheme", isDark ? "dark" : "light");
+        var nextDark = !isDark;
+        try
+        {
+            await JS.InvokeAsync<string>("setTheme", nextDark ? "dark" : "light");
+            // Flip only once the theme has changed, so the icon can't drift from the page.
+            isDark = nextDark;
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException)
+        {
+            // Tab closed or script unavailable: leave the current state as it is.
+        }
     }
 }

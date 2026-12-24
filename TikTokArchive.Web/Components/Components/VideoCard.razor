@@ -312,9 +312,31 @@
         showTranscriptDialog = true;
     }
 
+    /// <summary>
+    /// Shows a browser confirm prompt. Anything other than an explicit "OK", including a prompt
+    /// that couldn't be shown, counts as "no" so nothing is deleted without confirmation.
+    /// </summary>
+    private async Task<bool> ConfirmAsync(string message)
+    {
+        try
+        {
+            return await JSRuntime.InvokeAsync<bool>("confirm", message);
+        }
+        catch (JSDisconnectedException)
+        {
+            // The tab was closed, so there is nobody left to notify.
+            return false;
+        }
+        catch (Exception ex) when (ex is JSException or OperationCanceledException)
+        {
+            Toast.Show("Couldn't confirm, so nothing was deleted", ToastSeverity.Error);
+            return false;
+        }
+    }
+
     private async Task DeleteTranscript()
     {
-        if (!await JSRuntime.InvokeAsync<bool>("confirm",
+        if (!await ConfirmAsync(
             "Delete this transcript? It will also be removed from search."))
         {
             return;
@@ -340,7 +362,7 @@
 
     private async Task DeleteVideo()
     {
-        if (!await JSRuntime.InvokeAsync<bool>("confirm", $"Are you sure you want to delete video {Video.TikTokVideoId}?"))
+        if (!await ConfirmAsync($"Are you sure you want to delete video {Video.TikTokVideoId}?"))
         {
             return;
         }
