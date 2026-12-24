@@ -2,7 +2,7 @@
 
 A self-hosted TikTok video archive. Paste a TikTok URL and the app downloads the video and thumbnail with `yt-dlp`, extracts metadata and hashtags, and stores everything in MySQL with media on disk. Videos are browsable, streamable, taggable, and searchable through a Blazor Server UI styled with Tailwind CSS, with full-text search backed by OpenSearch — including the **spoken content** of each video, transcribed by a self-hosted Whisper service. Runs in Docker; not internet-facing, so there is no authentication.
 
-**Stack:** .NET 10 / Blazor Server · Tailwind CSS v4 · EF Core (Pomelo MySQL) · OpenSearch 2.x · yt-dlp · Whisper (speech-to-text) · Docker Compose
+**Stack:** .NET 11 / Blazor Server · Tailwind CSS v4 · EF Core (Microting MySQL, a maintained Pomelo fork) · OpenSearch 2.x · yt-dlp · Whisper (speech-to-text) · Docker Compose
 
 ---
 
