@@ -168,6 +168,21 @@ namespace TikTokArchive.Web
                 builder.Services.AddHostedService<AiEnrichmentBackgroundService>();
             }
 
+            // Duplicate finder: fingerprints every video file (SHA-256 + perceptual hash) so the
+            // /duplicates page can group exact copies and visually identical reposts. The service
+            // and signal are always registered so the page and re-download reset work; only the
+            // hashing worker is gated behind the flag.
+            builder.Services.Configure<DuplicateDetectionOptions>(
+                builder.Configuration.GetSection(DuplicateDetectionOptions.SectionName));
+            builder.Services.AddSingleton<DuplicateHashSignal>();
+            builder.Services.AddScoped<IDuplicateService, DuplicateService>();
+            var duplicateDetectionEnabled = builder.Configuration.GetValue("DuplicateDetection:Enabled", true);
+            if (duplicateDetectionEnabled)
+            {
+                builder.Services.AddSingleton<VideoFingerprinter>();
+                builder.Services.AddHostedService<DuplicateHashBackgroundService>();
+            }
+
             builder.Services.AddControllers();
             builder.Services.AddHttpClient();
 
@@ -193,6 +208,9 @@ namespace TikTokArchive.Web
                 enabled: builder.Configuration.GetValue<bool>("SpeechToText:Enabled"));
             monitor.Register("ai-enrichment", "AI Enrichment", "Generates summaries and tags via a local LLM or Gemini.",
                 enabled: builder.Configuration.GetValue<bool>("AiEnrichment:Enabled"));
+            monitor.Register(DuplicateHashBackgroundService.MonitorKey, "Duplicate Fingerprinting",
+                "Hashes video files (SHA-256 + visual fingerprint) for the duplicate finder.",
+                enabled: duplicateDetectionEnabled);
             monitor.Register("search-index", "Search Indexer", "Applies queued OpenSearch index operations.", enabled: true);
             monitor.Register("search-sync", "Search Sync", "Reconciles the database with the search index.", enabled: true);
 

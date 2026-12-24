@@ -1,0 +1,326 @@
+@page "/duplicates"
+@using TikTokArchive.Entities
+@using TikTokArchive.Web.Services
+@inject IDuplicateService DuplicateSvc
+@inject ToastService Toast
+@inject NavigationManager Nav
+@inject IJSRuntime JSRuntime
+@implements IDisposable
+
+<PageTitle>Duplicates</PageTitle>
+
+<div class="mb-6 flex flex-wrap items-center gap-3">
+    <h1 class="flex-1 text-2xl font-bold text-ink">Duplicates</h1>
+    <button class="btn btn-ghost" @onclick="@(() => LoadAsync())" disabled="@isLoading" title="Reload">
+        <Icon Name="refresh" Class="size-4" /> Refresh
+    </button>
+</div>
+
+<p class="mb-4 text-sm text-muted">
+    Every video file gets a SHA-256 hash (finds byte-identical copies) and a visual fingerprint
+    sampled from its frames (finds reposts that were re-encoded under a different id). Videos in a
+    group are listed oldest-posted first.
+</p>
+
+@if (stats != null)
+{
+    <div class="card mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
+        <div class="text-sm text-muted">
+            Fingerprinted <span class="font-semibold text-ink">@stats.Hashed</span> of
+            <span class="font-semibold text-ink">@stats.TotalVideos</span> videos
+        </div>
+        @if (stats.Queued > 0)
+        {
+            <span class="badge badge-info">
+                <span class="spinner size-3"></span> @stats.Queued queued
+            </span>
+        }
+        @if (stats.Errors > 0)
+        {
+            <button class="badge badge-danger cursor-pointer" @onclick="RetryErrors"
+                    title="Some files couldn't be read or fingerprinted — click to retry them">
+                <Icon Name="error" Class="size-3.5" /> @stats.Errors with errors · retry
+            </button>
+        }
+        @if (stats.WithoutVisualFingerprint > 0)
+        {
+            <span class="text-xs text-faint" title="These can only match byte-identical copies">
+                @stats.WithoutVisualFingerprint without a visual fingerprint
+            </span>
+        }
+        <div class="ml-auto flex flex-wrap items-center gap-2">
+            @if (dismissalCount > 0)
+            {
+                <button class="btn btn-ghost" @onclick="ClearDismissals"
+                        title="Show groups you previously marked as not duplicates again">
+                    Restore @dismissalCount dismissed
+                </button>
+            }
+            <button class="btn btn-ghost" @onclick="RescanAll" title="Re-hash every video file">
+                <Icon Name="refresh" Class="size-4" /> Re-scan all
+            </button>
+        </div>
+    </div>
+}
+
+@if (isLoading)
+{
+    <div class="mt-8 flex justify-center">
+        <span class="spinner size-8"></span>
+    </div>
+}
+else if (groups.Count == 0)
+{
+    <div class="alert alert-info items-center">
+        <Icon Name="info" Class="size-5 shrink-0 text-sky-500" />
+        @if (stats is { Queued: > 0 })
+        {
+            <span>No duplicates found yet — still fingerprinting @stats.Queued videos.</span>
+        }
+        else
+        {
+            <span>No duplicates found.</span>
+        }
+    </div>
+}
+else
+{
+    <p class="mb-4 text-sm text-muted">
+        <span class="font-semibold text-ink">@totalGroups</span> duplicate @(totalGroups == 1 ? "group" : "groups")
+        covering <span class="font-semibold text-ink">@totalVideosInGroups</span> videos.
+    </p>
+
+    <div class="space-y-6">
+        @foreach (var group in groups)
+        {
+            <section class="card" @key="group.Key">
+                <div class="mb-4 flex flex-wrap items-center gap-2">
+                    @if (group.Kind == DuplicateMatchKind.Exact)
+                    {
+                        <span class="badge badge-danger" title="The files are byte-for-byte identical">
+                            <Icon Name="duplicate" Class="size-3.5" /> Identical files
+                        </span>
+                    }
+                    else
+                    {
+                        <span class="badge badge-info" title="Same footage, re-encoded — e.g. a repost">
+                            <Icon Name="video" Class="size-3.5" /> Same video
+                        </span>
+                    }
+                    <span class="text-sm text-muted">@group.Members.Count videos</span>
+                    <button class="btn btn-ghost ml-auto" @onclick="@(() => Dismiss(group))"
+                            title="These aren't the same video — stop grouping them">
+                        <Icon Name="close" Class="size-4" /> Not duplicates
+                    </button>
+                </div>
+
+                <div class="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-5">
+                    @foreach (var member in group.Members)
+                    {
+                        var video = member.Video;
+                        <div class="flex flex-col gap-2" @key="video.Id">
+                            <div class="flex min-w-0 items-center gap-2 whitespace-nowrap text-xs text-muted">
+                                @if (member.IsOriginal)
+                                {
+                                    <span class="badge badge-success" title="Earliest post date in this group">Original</span>
+                                }
+                                else if (member.IdenticalToOriginal)
+                                {
+                                    <span class="badge badge-danger" title="Byte-for-byte the same file as the original">Identical file</span>
+                                }
+                                else if (member.Similarity is double similarity)
+                                {
+                                    <span class="badge badge-info" title="Share of visual fingerprint bits that agree with the original">
+                                        @($"{similarity * 100:0}% match")
+                                    </span>
+                                }
+                                else
+                                {
+                                    <span class="badge bg-surface-2 text-muted" title="Matched another video in this group, not the original directly">Linked</span>
+                                }
+                                <span title="Posted">@video.CreatedAt.ToLocalTime().ToString("d")</span>
+                                <span class="text-faint">·</span>
+                                <span class="min-w-0 truncate font-mono text-faint" title="@($"Platform video id: {video.TikTokVideoId}")">@video.TikTokVideoId</span>
+                                @if (video.DurationSeconds is double seconds)
+                                {
+                                    <span class="text-faint">·</span>
+                                    <span>@FormatDuration(seconds)</span>
+                                }
+                            </div>
+                            <VideoCard Video="video" OnDeleted="HandleVideoDeleted" />
+                        </div>
+                    }
+                </div>
+            </section>
+        }
+    </div>
+
+    <div class="mt-6">
+        <Pagination CurrentPage="currentPage" TotalPages="totalPages" PageSize="PageSize"
+                    TotalItems="totalGroups" PageUrl="PageUrl" ItemNoun="groups" />
+    </div>
+}
+
+@code {
+    private const int PageSize = 10;
+
+    [SupplyParameterFromQuery] public int? Page { get; set; }
+
+    private List<DuplicateGroup> groups = new();
+    private DuplicateScanStats? stats;
+    private int dismissalCount;
+    private int totalGroups;
+    private int totalVideosInGroups;
+    private int currentPage = 1;
+    private int totalPages => Math.Max(1, (int)Math.Ceiling(totalGroups / (double)PageSize));
+    private bool isLoading = true;
+
+    // While hashing is in progress the stats line ticks along; groups only reload on demand so
+    // the cards don't shift under the user while they're comparing videos.
+    private System.Timers.Timer? statsTimer;
+    private bool refreshingStats;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        currentPage = Page is int p && p > 0 ? p : 1;
+        await LoadAsync();
+    }
+
+    protected override void OnInitialized()
+    {
+        statsTimer = new System.Timers.Timer(5000);
+        statsTimer.Elapsed += async (_, _) => await InvokeAsync(RefreshStatsAsync);
+        statsTimer.Start();
+    }
+
+    private string PageUrl(int page) => page <= 1 ? "duplicates" : $"duplicates?page={page}";
+
+    private async Task LoadAsync(bool showLoading = true)
+    {
+        if (showLoading) isLoading = true;
+        try
+        {
+            var result = await DuplicateSvc.GetDuplicateGroupsAsync(currentPage, PageSize);
+            groups = result.Groups;
+            totalGroups = result.TotalGroups;
+            totalVideosInGroups = result.TotalVideosInGroups;
+            stats = await DuplicateSvc.GetStatsAsync();
+            dismissalCount = await DuplicateSvc.GetDismissalCountAsync();
+
+            // Deleting the last group on the last page leaves us past the end.
+            if (groups.Count == 0 && currentPage > 1 && totalGroups > 0)
+            {
+                Nav.NavigateTo(PageUrl(totalPages));
+            }
+        }
+        catch (Exception ex)
+        {
+            Toast.Show($"Error loading duplicates: {ex.Message}", ToastSeverity.Error);
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task RefreshStatsAsync()
+    {
+        if (refreshingStats || isLoading) return;
+        refreshingStats = true;
+        try
+        {
+            var previousQueued = stats?.Queued ?? 0;
+            stats = await DuplicateSvc.GetStatsAsync();
+            // Hashing just finished: pick up the groups it produced.
+            if (previousQueued > 0 && stats.Queued == 0)
+            {
+                await LoadAsync(showLoading: false);
+            }
+            StateHasChanged();
+        }
+        catch
+        {
+            // Transient failure; the next tick retries.
+        }
+        finally
+        {
+            refreshingStats = false;
+        }
+    }
+
+    private async Task HandleVideoDeleted() => await LoadAsync(showLoading: false);
+
+    private async Task Dismiss(DuplicateGroup group)
+    {
+        try
+        {
+            await DuplicateSvc.DismissGroupAsync(group.Members.Select(m => m.Video.Id).ToList());
+            Toast.Show("Marked as not duplicates", ToastSeverity.Success);
+            await LoadAsync(showLoading: false);
+        }
+        catch (Exception ex)
+        {
+            Toast.Show($"Error dismissing group: {ex.Message}", ToastSeverity.Error);
+        }
+    }
+
+    private async Task ClearDismissals()
+    {
+        try
+        {
+            var count = await DuplicateSvc.ClearDismissalsAsync();
+            Toast.Show($"Restored {count} dismissed {(count == 1 ? "pair" : "pairs")}", ToastSeverity.Success);
+            await LoadAsync(showLoading: false);
+        }
+        catch (Exception ex)
+        {
+            Toast.Show($"Error restoring dismissed groups: {ex.Message}", ToastSeverity.Error);
+        }
+    }
+
+    private async Task RescanAll()
+    {
+        if (!await JSRuntime.InvokeAsync<bool>("confirm",
+            "Re-hash every video file? This reads the whole archive again in the background."))
+        {
+            return;
+        }
+
+        try
+        {
+            var count = await DuplicateSvc.RescanAllAsync();
+            Toast.Show($"Queued {count} videos for fingerprinting", ToastSeverity.Success);
+            stats = await DuplicateSvc.GetStatsAsync();
+        }
+        catch (Exception ex)
+        {
+            Toast.Show($"Error queueing re-scan: {ex.Message}", ToastSeverity.Error);
+        }
+    }
+
+    private async Task RetryErrors()
+    {
+        try
+        {
+            var count = await DuplicateSvc.RetryErrorsAsync();
+            Toast.Show($"Queued {count} videos to retry", ToastSeverity.Success);
+            stats = await DuplicateSvc.GetStatsAsync();
+        }
+        catch (Exception ex)
+        {
+            Toast.Show($"Error queueing retry: {ex.Message}", ToastSeverity.Error);
+        }
+    }
+
+    private static string FormatDuration(double seconds)
+    {
+        var t = TimeSpan.FromSeconds(seconds);
+        return t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
+    }
+
+    public void Dispose()
+    {
+        statsTimer?.Stop();
+        statsTimer?.Dispose();
+    }
+}
